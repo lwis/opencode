@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createLanPairing, LAN_SESSION_TTL_MS } from "../rootfs/opt/opencode-v2-homeassistant/lan-pairing.js";
+import { writePrivateJsonFile } from "../rootfs/opt/opencode-v2-homeassistant/lan-auth.js";
 
 test("pairing codes are single-use and devices expire and revoke independently", () => {
   let now = 1;
@@ -75,6 +76,34 @@ test("file-backed pairing survives restart, persists only digests and still expi
     assert.equal(expired.authenticate(next.token), null);
     assert.deepEqual(expired.list(), []);
   } finally { expired.close(); }
+});
+
+test("failed revoke persistence leaves the session usable for retry", t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lan-pairing-revoke-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.chmodSync(directory, 0o700);
+  const file = path.join(directory, "lan-pairing.json");
+  const origin = "https://code.example.test";
+  let failPersistence = false;
+  const persistFn = (target, value) => {
+    if (failPersistence) throw new Error("simulated disk failure");
+    writePrivateJsonFile(target, value);
+  };
+  const pairing = createLanPairing({ file, persistFn });
+  try {
+    const created = pairing.consume(pairing.issue(origin).code, origin);
+    failPersistence = true;
+    assert.throws(() => pairing.revoke(created.id), /simulated disk failure/);
+    assert.equal(pairing.authenticate(created.token), created.id);
+    failPersistence = false;
+    assert.equal(pairing.revoke(created.id), true);
+    assert.equal(pairing.authenticate(created.token), null);
+  } finally { pairing.close(); }
+
+  const reopened = createLanPairing({ file, persistFn });
+  try {
+    assert.deepEqual(reopened.list(), []);
+  } finally { reopened.close(); }
 });
 
 test("invalid persistent pairing state is discarded and unsafe files are rejected", t => {

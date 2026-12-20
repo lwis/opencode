@@ -42,14 +42,14 @@ function serializeSessions(sessions) {
   };
 }
 
-export function createLanPairing({ now = Date.now, onRevoke = () => {}, file = null } = {}) {
+export function createLanPairing({ now = Date.now, onRevoke = () => {}, file = null, persistFn = writePrivateJsonFile } = {}) {
   const codes = new Map();
   const sessions = new Map();
   const tokens = new Map();
 
-  function persist() {
+  function persist(nextSessions = sessions) {
     if (!file) return;
-    writePrivateJsonFile(file, serializeSessions(sessions));
+    persistFn(file, serializeSessions(nextSessions));
   }
 
   function forget(id) {
@@ -62,10 +62,17 @@ export function createLanPairing({ now = Date.now, onRevoke = () => {}, file = n
   }
 
   function revoke(id) {
-    const session = forget(id);
+    const session = sessions.get(id);
     if (!session) return false;
+
+    if (file) {
+      const remaining = new Map(sessions);
+      remaining.delete(id);
+      persist(remaining);
+    }
+
+    forget(id);
     onRevoke(id);
-    persist();
     return true;
   }
 
